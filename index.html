@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RankLand VP · 榜单回放</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="nav-brand">
+    <span class="brand-mark"></span>
+    <span class="brand-name">RankLand VP</span>
+    <span class="brand-sub">榜单回放</span>
+  </div>
+  <div class="nav-tools">
+    <input id="url" type="text" spellcheck="false"
+           placeholder="粘贴 RankLand 榜单地址，如 https://rl.algoux.cn/ranklist/ccpc2026xiamen">
+    <button id="load" class="btn btn-primary">加载</button>
+  </div>
+</header>
+
+<section class="hud" id="hud" hidden>
+  <button id="play" class="play-btn" title="播放 / 暂停">
+    <svg viewBox="0 0 20 20" width="16" height="16"><path id="play-icon" d="M5 3l12 7-12 7z" fill="currentColor"/></svg>
+  </button>
+  <div class="clock">
+    <span id="clock-cur">00:00</span>
+    <span class="clock-sep">/</span>
+    <span id="clock-total">--:--</span>
+  </div>
+  <input id="seek" type="range" min="0" max="100" value="0" step="1">
+  <div class="speed-group" id="speed-group">
+    <button data-speed="1" class="active">1×</button>
+    <button data-speed="2">2×</button>
+    <button data-speed="4">4×</button>
+    <button data-speed="8">8×</button>
+    <button data-speed="16">16×</button>
+  </div>
+  <div class="style-group" id="theme-group">
+    <button data-layout="xcpcio" class="active" title="xcpcio 官网风格：字母题号、独立学校列">xcpcio</button>
+    <button data-layout="replay" title="回放风格：带圈数字、队伍合成一列">回放</button>
+  </div>
+  <button id="reset" class="btn btn-ghost">重置</button>
+  <span class="frozen-tag" id="frozen-tag">封榜中</span>
+</section>
+
+<section class="meta" id="meta" hidden>
+  <div class="meta-title" id="meta-title"></div>
+  <div class="meta-sub" id="meta-sub"></div>
+</section>
+
+<main>
+  <div class="layout">
+    <aside class="side" id="side" hidden>
+      <div class="panel">
+        <div class="panel-title">队伍筛选</div>
+        <div class="filter-bar" id="filters">
+          <button class="filter-btn active" data-filter="all">所有队伍<b data-cnt="all">-</b></button>
+          <button class="filter-btn" data-filter="official">正式队伍<b data-cnt="official">-</b></button>
+          <button class="filter-btn" data-filter="unofficial">打星队伍<b data-cnt="unofficial">-</b></button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">
+          搜索队伍
+          <span class="search-count" id="search-count"></span>
+        </div>
+        <div class="search-box">
+          <input id="team-search" type="text" placeholder="输入队名或学校，命中的置顶" spellcheck="false">
+        </div>
+      </div>
+
+      <div class="panel panel-feed">
+        <div class="panel-title">
+          最近提交
+          <span class="feed-count" id="feed-count"></span>
+        </div>
+        <div class="feed" id="feed">
+          <div class="feed-empty">拖动时间轴开始回放</div>
+        </div>
+      </div>
+    </aside>
+
+    <section class="board-wrap" id="board-wrap" hidden>
+      <div class="board-scroll" id="board-scroll">
+        <table class="standings" id="board">
+          <colgroup id="colgroup"></colgroup>
+          <thead id="thead"></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="empty" id="empty">
+    <div class="empty-box">
+      <div class="empty-icon"></div>
+      <h2>粘贴一个 RankLand 榜单地址</h2>
+      <p>从 <a href="https://rl.algoux.cn/search" target="_blank" rel="noopener">rl.algoux.cn</a> 复制任意榜单页面的链接，比如：</p>
+      <code>https://rl.algoux.cn/ranklist/ccpc2026xiamen</code>
+      <p class="hint">也支持收藏夹地址（collection/official?rankId=xxx）。加载后可以拖动时间轴，或点播放让榜单按真实时间推进。</p>
+    </div>
+    <div class="recent" id="recent" hidden>
+      <div class="recent-title">RankLand 最近更新</div>
+      <div class="recent-list" id="recent-list"></div>
+    </div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

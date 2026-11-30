@@ -8,12 +8,15 @@
     srk: null,
     teams: [],
     problems: [],
+    problemColors: [],  // 本题比赛的题目配色（按比赛标识随机）
     allSols: [],      // 全部提交，按时间升序
     filter: 'all',    // all | official | unofficial
     search: '',       // 队伍搜索关键词，命中的置顶
     style: 'icpc',    // 赛制：ccpc（未解锁显示 ?，按解锁顺序）| icpc（按题号）—— 由数据自动判断
     theme: 'light',   // 视觉风格：light | dark
     layout: 'xcpcio', // 布局：xcpcio（字母题号 + 独立学校列）| replay（带圈数字 + 队伍合成一列）
+    myTeam: null,     // 我的队伍：{ name, org, cells: [{t, fails}], solved, penalty }
+    selected: null,   // 当前展开时间线的队伍 idx
     unlockAt: [],     // 每题解锁时刻（秒）
     duration: 0,      // 秒
     frozenFrom: null, // 封榜起点（秒），null 表示无封榜
@@ -71,16 +74,18 @@
     el._t = setTimeout(function () { el.className = 'toast'; }, 2800);
   }
 
-  /* 布局切换：xcpcio（字母题号 + 独立学校列 + Dirt/SE）| replay（带圈数字 + 队伍合成一列 + 深色） */
+  /* 布局切换：经典 / 深色 / 分题榜 / 趋势 */
   function setLayout(l) {
-    state.layout = (l === 'replay') ? 'replay' : 'xcpcio';
-    state.theme = state.layout === 'replay' ? 'dark' : 'light';
+    var next = (l === 'replay' || l === 'perproblem') ? l : 'xcpcio';
+    state.layout = next;
+    state.theme = (next === 'replay') ? 'dark' : 'light';
     document.body.classList.toggle('theme-dark', state.theme === 'dark');
-    document.body.classList.toggle('layout-replay', state.layout === 'replay');
-    document.querySelectorAll('#theme-group button').forEach(function (x) {
-      x.classList.toggle('active', x.getAttribute('data-layout') === state.layout);
+    document.body.classList.toggle('layout-replay', next === 'replay');
+    document.body.classList.toggle('layout-alt', next === 'perproblem');
+    document.querySelectorAll('#layout-picker .lp-item').forEach(function (x) {
+      x.classList.toggle('active', x.getAttribute('data-layout') === next);
     });
-    try { localStorage.setItem('rlboard.layout', state.layout); } catch (e) {}
+    try { localStorage.setItem('rlboard.layout', next); } catch (e) {}
     if (state.srk) render(true);
   }
 
@@ -91,24 +96,77 @@
 
   /* xcpcio 官方气球配色（来源 xcpcio/board-data gen_config.py）
      board.xcpcio.com 用的是不透明实色，这里同样去掉了 alpha */
-  var BALLOON_COLORS = [
-    { bg: 'rgb(189, 14, 14)', fg: '#fff' },    // A 深红
-    { bg: 'rgb(255, 144, 228)', fg: '#000' },  // B 粉
-    { bg: 'rgb(245, 245, 245)', fg: '#000' },  // C 白
-    { bg: 'rgb(38, 185, 60)', fg: '#fff' },    // D 绿
-    { bg: 'rgb(239, 217, 9)', fg: '#000' },    // E 黄
-    { bg: 'rgb(243, 88, 20)', fg: '#fff' },    // F 橙
-    { bg: 'rgb(12, 76, 138)', fg: '#fff' },    // G 深蓝
-    { bg: 'rgb(156, 155, 155)', fg: '#fff' },  // H 灰
-    { bg: 'rgb(4, 154, 115)', fg: '#fff' },    // I 青绿
-    { bg: 'rgb(159, 19, 236)', fg: '#fff' },   // J 紫
-    { bg: 'rgb(42, 197, 202)', fg: '#fff' },   // K 青
-    { bg: 'rgb(142, 56, 54)', fg: '#fff' },    // L 棕
-    { bg: 'rgb(0, 0, 0)', fg: '#fff' }         // M 黑
-  ];
+  /* ==================== 题目配色：每场比赛重新分配 ==================== */
+  // 16 个沿色环铺开的色相。用「比赛标识」做种子洗牌 + 最远点贪心，
+  // 所以同一场比赛刷新时颜色不变（截图前后一致），不同比赛则完全不同。
+  var PROB_HUES = [2, 22, 40, 58, 84, 112, 140, 166, 186, 204, 220, 240, 262, 286, 312, 336];
+
+  function hashStr(str) {
+    var h = 5381;
+    for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+    return h;
+  }
+
+  function mulberry32(a) {
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function hueDist(a, b) {
+    var d = Math.abs(a - b) % 360;
+    return d > 180 ? 360 - d : d;
+  }
+
+  function pickHues(n, seed) {
+    var L = PROB_HUES.length;
+    var rnd = mulberry32(seed);
+    var order = [];
+    for (var i = 0; i < L; i++) order.push(i);
+    for (var k = L - 1; k > 0; k--) {
+      var j = Math.floor(rnd() * (k + 1));
+      var tmp = order[k]; order[k] = order[j]; order[j] = tmp;
+    }
+    var picked = [order[0]];
+    while (picked.length < n && picked.length < L) {
+      var best = -1, bestScore = -1;
+      for (var a = 0; a < L; a++) {
+        if (picked.indexOf(order[a]) !== -1) continue;
+        var d = Infinity;
+        for (var b = 0; b < picked.length; b++) {
+          var dd = hueDist(PROB_HUES[order[a]], PROB_HUES[picked[b]]);
+          if (dd < d) d = dd;
+        }
+        // 距离上叠 ±25% 抖动：纯最远点会收敛到同一组色，加了抖动才能每场都换
+        var score = d * (0.75 + rnd() * 0.5);
+        if (score > bestScore) { bestScore = score; best = order[a]; }
+      }
+      picked.push(best);
+    }
+    return picked.map(function (i) { return PROB_HUES[i]; });
+  }
+
+  function buildProblemColors(n, seed) {
+    var hues = pickHues(n, seed), out = [];
+    for (var i = 0; i < n; i++) {
+      var hue = hues[i % hues.length];
+      var vivid = i % 2 === 0;   // 相邻两题一深一浅，多一层区分
+      out.push({
+        bg: 'hsl(' + hue + ',' + (vivid ? 88 : 66) + '%,' + (vivid ? 87 : 78) + '%)',
+        fg: 'hsl(' + hue + ',' + (vivid ? 82 : 72) + '%,' + (vivid ? 29 : 21) + '%)',
+        dot: 'hsl(' + hue + ',72%,52%)'
+      });
+    }
+    return out;
+  }
 
   function problemColor(i) {
-    return BALLOON_COLORS[i % BALLOON_COLORS.length];
+    var arr = state.problemColors;
+    if (arr && arr.length) return arr[i % arr.length];
+    return { bg: '#e5e7eb', fg: '#374151', dot: '#9ca3af' };
   }
 
   /* 判题状态 → 样式类（颜色对齐 xcpcio 的 Status 筛选） */
@@ -176,6 +234,11 @@
     state.problems = (srk.problems || []).map(function (p) {
       return { alias: textOf(p.alias) || '?', title: textOf(p.title) };
     });
+
+    // 用比赛标识做种子：同一场比赛刷新不变，不同比赛完全不同
+    var seedKey = (contest.title || '') + '|' + (contest.startAt || '') + '|' +
+      (contest.duration || '') + '|' + state.problems.length;
+    state.problemColors = buildProblemColors(state.problems.length, hashStr(seedKey));
 
     state.duration = toSec(contest.duration) || 0;
     var frozen = toSec(contest.frozenDuration) || 0;
@@ -312,11 +375,6 @@
     state.lastSubCount = -1;
     state.lastRenderT = -1;
 
-    // 同步布局按钮
-    document.querySelectorAll('#theme-group button').forEach(function (x) {
-      x.classList.toggle('active', x.getAttribute('data-layout') === state.layout);
-    });
-
     setPlaying(false);
     updateClock();
     render(true);
@@ -401,13 +459,12 @@
         cells.push(cell);
       }
 
-      // Dirt：AC 题目的总提交里，有多少是无效提交
-      var attempts = 0;
+      // Dirt：总提交里有多少是无效的（含没 AC 的题，不能只算 AC 的）
+      var allSubs = 0;
       for (var ci3 = 0; ci3 < cells.length; ci3++) {
-        if (cells[ci3].st === 'AC') attempts += cells[ci3].tries;
+        if (cells[ci3].st === 'AC' || cells[ci3].st === 'WA') allSubs += cells[ci3].tries;
       }
-      var dirt = (attempts > 0 && solved > 0)
-        ? Math.floor((attempts - solved) * 100 / attempts) : 0;
+      var dirt = (allSubs > 0) ? Math.floor((allSubs - solved) * 100 / allSubs) : 0;
 
       res.push({ team: team, solved: solved, penalty: penalty, cells: cells, dirt: dirt });
     }
@@ -484,6 +541,130 @@
     return c;
   }
 
+  /* ==================== 分题榜（按题目分组，不按队伍排名） ==================== */
+  function renderPerProblem(computed, T) {
+    var rows = computed.rows;
+    var order = problemOrder();
+    var parts = [];
+
+    order.forEach(function (pi) {
+      var meta = state.problems[pi];
+      var isOpen = computed.revealed[pi];
+      var pc = problemColor(pi);
+
+      var solvers = [];
+      if (isOpen) {
+        rows.forEach(function (r) {
+          var c = r.cells[pi];
+          if (c && c.st === 'AC') solvers.push({ row: r, cell: c });
+        });
+      }
+      solvers.sort(function (a, b) { return a.cell.acT - b.cell.acT; });
+
+      var alias = isOpen ? meta.alias : '?';
+      var titleTxt = isOpen ? (meta.title || meta.alias) : '尚未公开';
+
+      var listHtml;
+      if (!isOpen) {
+        listHtml = '<div class="pp-empty">题目尚未公开</div>';
+      } else if (!solvers.length) {
+        listHtml = '<div class="pp-empty">还没有队伍通过</div>';
+      } else {
+        listHtml = solvers.map(function (s, i) {
+          var isFb = i === 0;
+          return '<div class="pp-row' + (s.row.isMe ? ' me' : '') + '">' +
+            '<span class="pp-idx' + (isFb ? ' fb' : '') + '">' + (i + 1) + '</span>' +
+            '<span class="pp-team">' +
+              (s.row.team.official ? '' : '<span class="star">★</span>') +
+              esc(s.row.team.name) +
+            '</span>' +
+            '<span class="pp-org">' + esc(s.row.team.org) + '</span>' +
+            '<span class="pp-min">' + s.cell.minute + "'</span>" +
+            (s.cell.tries > 1
+              ? '<span class="pp-wa">+' + (s.cell.tries - 1) + '</span>'
+              : '<span class="pp-wa zero">—</span>') +
+            '</div>';
+        }).join('');
+      }
+
+      parts.push('<section class="pp-card">' +
+        '<header class="pp-head">' +
+          '<span class="pp-alias" style="background:' +
+            (isOpen ? pc.bg : '#9aa4b2') + ';color:' + (isOpen ? pc.fg : '#fff') + '">' +
+            esc(alias) + '</span>' +
+          '<span class="pp-title" title="' + esc(titleTxt) + '">' + esc(titleTxt) + '</span>' +
+          '<span class="pp-stat">' + solvers.length + ' 队</span>' +
+        '</header>' +
+        '<div class="pp-list">' + listHtml + '</div>' +
+        '</section>');
+    });
+
+    $('#alt-view').innerHTML = '<div class="pp-grid">' + parts.join('') + '</div>';
+  }
+
+  /* ==================== 行内时间线：分段条 + 气球 ==================== */
+  function hm(sec) {
+    var tm = Math.floor((Number(sec) || 0) / 60);
+    var h = Math.floor(tm / 60), m = tm % 60;
+    return h + ':' + (m < 10 ? '0' : '') + m;
+  }
+
+  // PTA 风格气球：上宽下窄的水滴形 + 细灰描边 + 平滑的左→右→左绳
+  function balloonSvg(color) {
+    var ink = '#8a8a8a';
+    return '<svg class="bsvg" viewBox="0 0 12 17" aria-hidden="true">' +
+      '<path d="M5.7 0.2 C7.75 0.15 9.65 1.25 9.95 3.05 C10.05 4.9 9.0 7.2 7.1 9.2 ' +
+      'C6.7 9.55 6.15 9.82 5.65 9.85 C5.15 9.82 4.6 9.55 4.2 9.2 ' +
+      'C2.2 7.2 1.82 4.9 1.98 3.05 C2.28 1.3 3.85 0.22 5.7 0.2 Z" ' +
+      'fill="' + color + '" stroke="' + ink + '" stroke-width="0.6" stroke-linejoin="round"/>' +
+      '<path d="M5.7 9.75 l-0.55 0.9 h1.1 z" fill="' + color + '" stroke="' + ink +
+      '" stroke-width="0.4" stroke-linejoin="round"/>' +
+      '<path d="M5.7 10.6 C4.15 11.45 4.05 12.35 5.9 12.9 C7.75 13.45 7.6 14.5 4.85 16.2" ' +
+      'fill="none" stroke="' + ink + '" stroke-width="0.6" stroke-linecap="round"/>' +
+      '</svg>';
+  }
+
+  function timelineRowHtml(row, T, span, animated, revealed) {
+    var items = [];
+    for (var pi = 0; pi < row.cells.length; pi++) {
+      // CCPC 新赛制：未揭晓的题不能暴露别人的通过情况
+      if (revealed && revealed[pi] === false) continue;
+      var c = row.cells[pi];
+      if (c && c.st === 'AC') items.push({ pi: pi, t: c.acT, minute: c.minute });
+    }
+    items.sort(function (a, b) { return a.t - b.t; });
+    var dur = state.duration || 1;
+
+    if (!items.length) {
+      return '<tr class="tl-row' + (animated ? '' : ' open') + '"><td colspan="' + span + '">' +
+        '<div class="tl-panel"><div class="tl-empty">这段时间还没有通过任何题目</div></div>' +
+        '</td></tr>';
+    }
+
+    var segs = '', balls = '', prev = 0;
+    items.forEach(function (it, idx) {
+      var x0 = (prev / dur) * 100;
+      var x1 = (Math.min(it.t, dur) / dur) * 100;
+      var col = problemColor(it.pi).dot;
+      var alias = state.problems[it.pi].alias;
+      if (x1 > x0) {
+        segs += '<div class="tl-seg" style="left:' + x0.toFixed(3) + '%;width:' +
+          (x1 - x0).toFixed(3) + '%;background:' + col + '"></div>';
+      }
+      balls += '<div class="balloon" style="left:' + x1.toFixed(3) + '%;--c:' + col +
+        ';--i:' + idx + '">' + balloonSvg(col) +
+        '<span class="bt">' + esc(alias) + '</span></div>';
+      prev = it.t;
+    });
+
+    return '<tr class="tl-row' + (animated ? '' : ' open') + '"><td colspan="' + span + '">' +
+      '<div class="tl-panel">' +
+        '<div class="tl-balls">' + balls + '</div>' +
+        '<div class="tl-bar">' + segs + '</div>' +
+        '<div class="tl-scale"><span>0:00</span><span>' + hm(dur) + '</span></div>' +
+      '</div></td></tr>';
+  }
+
   /* ==================== 渲染 ==================== */
   function render(force) {
     var T = state.T;
@@ -498,6 +679,66 @@
     var computed = computeAt(T);
     var rows = computed.rows;
     var firstAc = computed.firstAc;
+
+    // 把我的队伍插进榜单并重新排名
+    if (state.myTeam && (state.myTeam.solved > 0 || state.myTeam.cells.length)) {
+      var mt = state.myTeam;
+      var mtLive = mt.live !== false;   // 默认跟随时间轴
+      // 封榜期间自己的提交也不计入排名，等结束后才结算（和普通队伍一致）
+      var mtCap = T;
+      if (state.frozenFrom !== null && T >= state.frozenFrom) mtCap = state.frozenFrom;
+      if (T >= state.duration) mtCap = state.duration;
+      var mtCells = [];
+      var mtSolved = 0, mtPenalty = 0;
+      for (var mc = 0; mc < state.problems.length; mc++) {
+        var cm = mt.cells[mc];
+        if (!cm) { mtCells.push({ st: 'NONE' }); continue; }
+        // 只有罚时没有通过：只用于展示，不计成绩
+        if (cm.t === null) {
+          mtCells.push({ st: 'WA', tries: cm.fails });
+          continue;
+        }
+        if (mtLive && cm.t * 60 > mtCap) {
+          // 封榜期间提交的题：显示 ? + 提交次数，等结束才揭晓
+          if (cm.t * 60 <= T) {
+            mtCells.push({ st: 'FROZEN', tries: cm.fails + 1 });
+          } else {
+            mtCells.push({ st: 'NONE' });
+          }
+          continue;
+        }
+        mtCells.push({ st: 'AC', tries: cm.fails + 1, minute: cm.t, acT: cm.t * 60, lastT: 0 });
+        mtSolved++;
+        mtPenalty += cm.t + cm.fails * (state.penaltyPerWrong || 20);
+      }
+      if (!mtLive) { mtSolved = mt.solved; mtPenalty = mt.penalty; }
+      // live 模式下没有任何通过，就不入榜（避免 0 分垫底干扰视线）
+      if (mtSolved > 0) {
+        rows.push({
+          team: { idx: -1, name: mt.name, org: mt.org, official: true, isMe: true },
+          solved: mtSolved,
+          penalty: mtPenalty,
+          cells: mtCells,
+          officialRank: null,
+          dirt: 0,
+          se: 0,
+          isMe: true,
+          medal: null,
+          rank: 0
+        });
+        rows.sort(function (a, b) {
+          if (b.solved !== a.solved) return b.solved - a.solved;
+          return a.penalty - b.penalty;
+        });
+        var rk2 = 0, pk2 = null;
+        for (var ri3 = 0; ri3 < rows.length; ri3++) {
+          var k2 = rows[ri3].solved + '|' + rows[ri3].penalty;
+          if (ri3 === 0 || k2 !== pk2) rk2 = ri3 + 1;
+          pk2 = k2;
+          rows[ri3].rank = rk2;
+        }
+      }
+    }
 
     // 队伍搜索：命中的行整体提到最前面（内部仍按名次排）
     var kw = state.search.trim().toLowerCase();
@@ -544,28 +785,43 @@
       else if (rm.officialRank <= bronzeN) rm.medal = 'bronze';
     }
 
+    // 非表格视图：分题榜 / 趋势
+    if (state.layout === 'perproblem') {
+      $('#board-scroll').hidden = true;
+      $('#alt-view').hidden = false;
+      renderPerProblem(computed, T);
+      renderFeed(T, computed.revealed);
+      return;
+    }
+    $('#board-scroll').hidden = false;
+    $('#alt-view').hidden = true;
+
     // 列宽：题目列固定，Team 列吃掉剩余宽度
     var REPLAY = state.layout === 'replay';
     var nProb = state.problems.length;
     var cw = $('#board-scroll').clientWidth || 1200;
-    var fixedW, teamW, colsHtml;
+    var fixedW, teamW, colsHtml, probColW;
     if (REPLAY) {
-      fixedW = 56 + 56 + 70 + nProb * 62;
-      teamW = Math.max(140, cw - fixedW);
+      // 回放布局：题目列给足宽度（82px），超出容器就横向滚动
+      probColW = 82;
+      teamW = 200;
+      fixedW = 56 + 56 + 70 + nProb * probColW;
       colsHtml = '<col style="width:56px"><col style="width:' + teamW + 'px">' +
                  '<col style="width:56px"><col style="width:70px">';
     } else {
       fixedW = 64 + 140 + 64 + 88 + nProb * 46 + 44 + 44;
       teamW = Math.max(120, cw - fixedW);
+      probColW = 46;
       colsHtml = '<col style="width:64px"><col style="width:140px">' +
                  '<col style="width:' + teamW + 'px">' +
                  '<col style="width:64px"><col style="width:88px">';
     }
-    var probColW = REPLAY ? 62 : 46;
     for (var ci = 0; ci < nProb; ci++) colsHtml += '<col style="width:' + probColW + 'px">';
     if (!REPLAY) colsHtml += '<col style="width:44px"><col style="width:44px">';
     $('#colgroup').innerHTML = colsHtml;
-    $('#board').style.width = (fixedW + teamW) + 'px';
+    // 回放布局允许超出容器（横向滚动），xcpcio 布局仍撑满
+    var totalW = fixedW + teamW;
+    $('#board').style.width = (REPLAY ? Math.max(cw, totalW) : totalW) + 'px';
 
     // 表头：按当前顺序重建（CCPC 解锁后会新增列，所以要整体重建）
     var order = problemOrder();
@@ -588,10 +844,10 @@
       if (REPLAY) {
         // 回放风格：已解锁显示通过人数，未解锁放一个空圆角框占位
         if (isOpen) {
-          headHtml += '<th style="width:62px" data-pi="' + pi2 + '" title="' +
+          headHtml += '<th style="width:' + probColW + 'px" data-pi="' + pi2 + '" title="' +
             esc(tipTxt) + '"><span class="hnum">' + computed.acCount[pi2] + '</span></th>';
         } else {
-          headHtml += '<th style="width:62px" data-pi="' + pi2 + '" class="concealed" title="尚未公开">' +
+          headHtml += '<th style="width:' + probColW + 'px" data-pi="' + pi2 + '" class="concealed" title="尚未公开">' +
             '<span class="hbox"></span></th>';
         }
       } else {
@@ -680,7 +936,7 @@
         } else if (cell.st === 'WA') {
           cls = 'incorrect';
           sign = '-';
-          show = cell.tries + '/' + Math.floor((cell.lastT || 0) / 60);
+          show = cell.tries + (cell.lastT ? '/' + Math.floor(cell.lastT / 60) : '');
         } else if (cell.st === 'FROZEN') {
           // 封榜：问号后空一格跟次数，单行显示
           return '<td class="stnd pending"><div class="cell"><div>? ' +
@@ -692,36 +948,45 @@
           '</div><div>' + show + '</div></div></td>';
       }).join('');
 
-      var trCls = 'team-row' + (r.isPinned ? ' pinned' : '');
+      var trCls = 'team-row' + (r.isPinned ? ' pinned' : '') + (r.isMe ? ' my-team' : '') + (state.selected === r.team.idx ? ' sel' : '');
+      var rowHtml;
       if (REPLAY) {
-        return '<tr class="' + trCls + '">' +
+        rowHtml = '<tr class="' + trCls + '" data-idx="' + r.team.idx + '">' +
           '<td class="stnd ' + (r.medal || band) + '">' + r.rank + '</td>' +
           '<td class="stnd ' + band + ' team-col">' +
             '<div class="tn">' + (r.team.official ? '' : '<span class="star">★</span>') +
-              esc(r.team.name) + '</div>' +
+              esc(r.team.name) + (r.isMe ? '<span class="my-tag">我</span>' : '') + '</div>' +
             '<div class="to">' + esc(r.team.org) + '</div>' +
           '</td>' +
           '<td class="stnd ' + band + '">' + r.solved + '</td>' +
           '<td class="stnd ' + band + '">' + r.penalty + '</td>' +
           cells +
           '</tr>';
+      } else {
+        rowHtml = '<tr class="' + trCls + '" data-idx="' + r.team.idx + '">' +
+          '<td class="stnd ' + (r.medal || band) + '">' + r.rank + '</td>' +
+          '<td class="stnd ' + band + ' org-cell">' + esc(r.team.org) + '</td>' +
+          '<td class="stnd ' + band + ' team-cell"><span class="team-line">' +
+            (r.team.official ? '' : '<span class="star">★</span>') +
+            '<span class="team-name">' + esc(r.team.name) + '</span>' +
+            (r.isMe ? '<span class="my-tag">我</span>' : '') +
+          '</span></td>' +
+          '<td class="stnd ' + band + '">' + r.solved + '</td>' +
+          '<td class="stnd ' + band + '">' + r.penalty + '</td>' +
+          cells +
+          '<td class="stnd ' + band + ' dim">' + r.dirt + '%</td>' +
+          '<td class="stnd ' + band + ' dim">' + r.se.toFixed(2) + '</td>' +
+          '</tr>';
       }
-      return '<tr class="' + trCls + '">' +
-        '<td class="stnd ' + (r.medal || band) + '">' + r.rank + '</td>' +
-        '<td class="stnd ' + band + ' org-cell">' + esc(r.team.org) + '</td>' +
-        '<td class="stnd ' + band + ' team-cell"><span class="team-line">' +
-          (r.team.official ? '' : '<span class="star">★</span>') +
-          '<span class="team-name">' + esc(r.team.name) + '</span>' +
-        '</span></td>' +
-        '<td class="stnd ' + band + '">' + r.solved + '</td>' +
-        '<td class="stnd ' + band + '">' + r.penalty + '</td>' +
-        cells +
-        '<td class="stnd ' + band + ' dim">' + r.dirt + '%</td>' +
-        '<td class="stnd ' + band + ' dim">' + r.se.toFixed(2) + '</td>' +
-        '</tr>';
+      if (state.selected === r.team.idx) {
+        rowHtml += timelineRowHtml(r, T, REPLAY ? (4 + nProb) : (7 + nProb), false, computed.revealed);
+      }
+      return rowHtml;
     }).join('');
 
     $('#tbody').innerHTML = html;
+    state.rowsCache = rows;
+    state.computedCache = computed;
     renderFeed(T, computed.revealed);
   }
 
@@ -822,6 +1087,73 @@
     state.T = Math.max(0, Math.min(state.duration, sec));
     updateClock();
     render(true);
+  }
+
+  /* ==================== 我的队伍 ==================== */
+  function buildMyTeamForm() {
+    var mt = state.myTeam || { name: '', org: '', cells: [] };
+    $('#mt-name').value = mt.name || '';
+    $('#mt-org').value = mt.org || '';
+    $('#mt-live').checked = (mt.live !== false);
+    $('#mt-probs').innerHTML = state.problems.map(function (p, i) {
+      var c = (mt.cells || [])[i];
+      var val = c ? (c.fails ? (c.t + '/' + c.fails) : String(c.t)) : '';
+      return '<div class="mt-prob"><span class="alias">' + esc(p.alias) + '</span>' +
+        '<input data-pi="' + i + '" value="' + esc(val) + '" placeholder="—" inputmode="numeric">' +
+        '<button type="button" class="mt-now" data-pi="' + i + '" title="用当前时间（保留罚时）">⏱</button>' +
+        '<button type="button" class="mt-wa" data-pi="' + i + '" title="罚时 +1">+1</button>' +
+        '</div>';
+    }).join('');
+    updateMyTeamSummary();
+  }
+
+  function readMyTeamForm() {
+    var name = $('#mt-name').value.trim() || '我的队伍';
+    var org = $('#mt-org').value.trim();
+    var live = $('#mt-live') ? $('#mt-live').checked : true;
+    var cells = [];
+    var penalty = 0, solved = 0;
+    $('#mt-probs').querySelectorAll('input').forEach(function (inp) {
+      var raw = inp.value.trim();
+      if (!raw) return;
+      // 允许 /2 这种写法：只有罚时没有通过，只影响展示不计成绩
+      var m = raw.match(/^(\d*)(?:\/(\d+))?$/);
+      if (!m) return;
+      var hasT = m[1] !== '';
+      var hasWa = m[2] !== undefined;
+      if (!hasT && !hasWa) return;
+      var pi = Number(inp.getAttribute('data-pi'));
+      var fails = hasWa ? Number(m[2]) : 0;
+      if (hasT) {
+        var t = Number(m[1]);
+        cells[pi] = { t: t, fails: fails };
+        penalty += t + fails * (state.penaltyPerWrong || 20);
+        solved++;
+      } else {
+        // 只有 WA，不通过
+        cells[pi] = { t: null, fails: fails };
+      }
+    });
+    return { name: name, org: org, cells: cells, solved: solved, penalty: penalty, live: live };
+  }
+
+  function updateMyTeamSummary() {
+    var mt = readMyTeamForm();
+    var el = $('#mt-summary');
+    if (!el) return;
+    el.textContent = mt.solved
+      ? (mt.solved + ' 题 · 罚时 ' + mt.penalty)
+      : '还没填通过时间';
+  }
+
+  function openMyTeam() {
+    if (!state.problems.length) { toast('先加载一场比赛', true); return; }
+    buildMyTeamForm();
+    $('#myteam-modal').hidden = false;
+  }
+
+  function closeMyTeam() {
+    $('#myteam-modal').hidden = true;
   }
 
   /* ==================== 加载（纯前端，直连 RankLand） ==================== */
@@ -980,12 +1312,6 @@
       };
     });
 
-    document.querySelectorAll('#theme-group button').forEach(function (b) {
-      b.onclick = function () {
-        setLayout(b.getAttribute('data-layout'));
-      };
-    });
-
     var searchInput = $('#team-search');
     if (searchInput) {
       searchInput.oninput = function () {
@@ -993,6 +1319,123 @@
         render(true);
       };
     }
+
+    // 点行展开时间线（插入 + 动画，不重建整表）
+    $('#tbody').onclick = function (e) {
+      var tr = e.target.closest ? e.target.closest('tr.team-row') : null;
+      if (!tr) return;
+      var idx = Number(tr.getAttribute('data-idx'));
+      if (isNaN(idx)) return;
+
+      var prev = $('#tbody tr.tl-row');
+      var sameRow = (state.selected === idx);
+
+      if (prev) {
+        prev.classList.remove('open');
+        var dead = prev;
+        setTimeout(function () { if (dead.parentNode) dead.parentNode.removeChild(dead); }, 240);
+      }
+      document.querySelectorAll('#tbody tr.team-row.sel').forEach(function (x) {
+        x.classList.remove('sel');
+      });
+      if (sameRow) { state.selected = null; return; }
+
+      state.selected = idx;
+      tr.classList.add('sel');
+
+      var row = null, cache = state.rowsCache || [];
+      for (var i = 0; i < cache.length; i++) {
+        if (cache[i].team.idx === idx) { row = cache[i]; break; }
+      }
+      if (!row) return;
+
+      tr.insertAdjacentHTML('afterend',
+        timelineRowHtml(row, state.T, tr.children.length, true,
+          state.computedCache ? state.computedCache.revealed : null));
+      var fresh = tr.nextElementSibling;
+      requestAnimationFrame(function () {
+        if (fresh && fresh.isConnected) fresh.classList.add('open');
+      });
+    };
+
+    // 设置面板
+    $('#settings-btn').onclick = function () {
+      document.querySelectorAll('#layout-picker .lp-item').forEach(function (x) {
+        x.classList.toggle('active', x.getAttribute('data-layout') === state.layout);
+      });
+      $('#settings-modal').hidden = false;
+    };
+    $('#settings-close').onclick = function () { $('#settings-modal').hidden = true; };
+    $('#settings-modal').onclick = function (e) {
+      if (e.target === this) this.hidden = true;
+    };
+    $('#layout-picker').onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('.lp-item') : null;
+      if (!b) return;
+      var layout = b.getAttribute('data-layout');
+      var name = b.querySelector('.lp-name');
+      setLayout(layout);
+      $('#settings-modal').hidden = true;
+      toast('榜单格式：' + (name ? name.textContent : layout));
+    };
+
+    // 我的队伍
+    $('#myteam-btn').onclick = openMyTeam;
+    $('#myteam-close').onclick = closeMyTeam;
+    $('#myteam-modal').onclick = function (e) {
+      if (e.target === this) closeMyTeam();
+    };
+    $('#mt-probs').oninput = updateMyTeamSummary;
+    $('#mt-probs').onclick = function (e) {
+      var t = e.target;
+      var nowBtn = t.closest ? t.closest('.mt-now') : null;
+      var waBtn = t.closest ? t.closest('.mt-wa') : null;
+      var btn = nowBtn || waBtn;
+      if (!btn) return;
+      var pi = btn.getAttribute('data-pi');
+      var inp = this.querySelector('input[data-pi="' + pi + '"]');
+      if (!inp) return;
+
+      var m = inp.value.trim().match(/^(\d*)(?:\/(\d+))?$/);
+      var curT = (m && m[1] !== '') ? Number(m[1]) : null;
+      var curWa = (m && m[2]) ? Number(m[2]) : 0;
+
+      if (nowBtn) {
+        // 只更新时间，保留已有的罚时次数
+        var tNew = Math.floor(state.T / 60);
+        inp.value = tNew + (curWa > 0 ? '/' + curWa : '');
+      } else {
+        // 罚时 +1；还没填时间就只记罚时（表示没过这题）
+        if (curT === null) {
+          inp.value = '/' + (curWa + 1);
+        } else {
+          inp.value = curT + '/' + (curWa + 1);
+        }
+      }
+      updateMyTeamSummary();
+    };
+    $('#mt-live').onchange = function () {
+      if (state.myTeam) {
+        state.myTeam.live = $('#mt-live').checked;
+        render(true);
+      }
+    };
+    $('#mt-name').oninput = updateMyTeamSummary;
+    $('#myteam-save').onclick = function () {
+      var mt = readMyTeamForm();
+      if (!mt.solved) { toast('至少填一题的通过时间', true); return; }
+      state.myTeam = mt;
+      closeMyTeam();
+      render(true);
+      toast('已加入榜单：' + mt.name);
+    };
+    $('#myteam-clear').onclick = function () {
+      state.myTeam = null;
+      buildMyTeamForm();
+      closeMyTeam();
+      render(true);
+      toast('已移除我的队伍');
+    };
 
     document.addEventListener('keydown', function (e) {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;

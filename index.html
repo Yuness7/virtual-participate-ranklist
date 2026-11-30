@@ -39,11 +39,14 @@
     <button data-speed="8">8×</button>
     <button data-speed="16">16×</button>
   </div>
-  <div class="style-group" id="theme-group">
-    <button data-layout="xcpcio" class="active" title="xcpcio 官网风格：字母题号、独立学校列">xcpcio</button>
-    <button data-layout="replay" title="回放风格：带圈数字、队伍合成一列">回放</button>
-  </div>
   <button id="reset" class="btn btn-ghost">重置</button>
+  <button id="myteam-btn" class="btn btn-ghost">我的队伍</button>
+  <button id="settings-btn" class="icon-btn" title="设置">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+    </svg>
+  </button>
   <span class="frozen-tag" id="frozen-tag">封榜中</span>
 </section>
 
@@ -93,8 +96,10 @@
           <tbody id="tbody"></tbody>
         </table>
       </div>
+      <div class="alt-view" id="alt-view" hidden></div>
     </section>
   </div>
+</main>
 
   <div class="empty" id="empty">
     <div class="empty-box">
@@ -112,6 +117,69 @@
 </main>
 
 <div class="toast" id="toast"></div>
+
+<div class="modal" id="myteam-modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <span>我的队伍</span>
+      <button class="modal-close" id="myteam-close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="mt-row">
+        <label for="mt-name">队名</label>
+        <input id="mt-name" placeholder="你的队名" spellcheck="false">
+      </div>
+      <div class="mt-row">
+        <label for="mt-org">学校</label>
+        <input id="mt-org" placeholder="学校（选填）" spellcheck="false">
+      </div>
+      <div class="mt-probs" id="mt-probs"></div>
+      <label class="mt-switch">
+        <input type="checkbox" id="mt-live" checked>
+        <span>跟随时间轴（只显示已通过的题，方便看实时排名）</span>
+      </label>
+      <p class="mt-hint">
+        <code>⏱</code> 取当前时间轴位置（保留罚时）；<code>+1</code> 加一次罚时。
+        时间留空只点 <code>+1</code>，表示这题 WA 过但没过（只影响显示，不计成绩）。
+        也可直接写 <code>96/2</code>。
+      </p>
+    </div>
+    <div class="modal-foot">
+      <span class="mt-summary" id="mt-summary"></span>
+      <button class="btn btn-ghost" id="myteam-clear">清除</button>
+      <button class="btn btn-primary" id="myteam-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="settings-modal" hidden>
+  <div class="modal-box modal-sm">
+    <div class="modal-head">
+      <span>设置</span>
+      <button class="modal-close" id="settings-close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="set-label">榜单格式</div>
+      <div class="layout-picker" id="layout-picker">
+        <button class="lp-item" data-layout="xcpcio">
+          <span class="lp-name">经典</span>
+          <span class="lp-desc">浅色底 · 字母题号 · 独立学校列 · Dirt/SE</span>
+        </button>
+        <button class="lp-item" data-layout="replay">
+          <span class="lp-name">深色</span>
+          <span class="lp-desc">卡片流 · 题号胶囊 · 一血角标 · 横向滚动</span>
+        </button>
+        <button class="lp-item" data-layout="perproblem">
+          <span class="lp-name">分题榜</span>
+          <span class="lp-desc">按题目分组 · 每题列出通过的队伍与用时 · 看战况</span>
+        </button>
+      </div>
+      <p class="mt-hint">
+        切换后立即生效，右上角的快捷按钮也会同步。
+      </p>
+    </div>
+  </div>
+</div>
 
 <script src="app.js"></script>
 </body>
